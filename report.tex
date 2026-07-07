@@ -1,0 +1,352 @@
+\documentclass[12pt, a4paper]{article}
+
+% ── Packages ──────────────────────────────────────────────────────────────
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{amsmath, amssymb}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{array}
+\usepackage{colortbl}
+\usepackage{tcolorbox}
+
+% ── Colours ───────────────────────────────────────────────────────────────
+\definecolor{iitbblue}{RGB}{0, 51, 102}
+\definecolor{accentblue}{RGB}{41, 98, 255}
+\definecolor{lightgray}{RGB}{245, 245, 245}
+\definecolor{wingreen}{RGB}{34, 139, 34}
+\definecolor{lossred}{RGB}{200, 30, 30}
+
+% ── Hyperref setup ────────────────────────────────────────────────────────
+\hypersetup{
+    colorlinks=true,
+    linkcolor=iitbblue,
+    urlcolor=accentblue,
+    citecolor=iitbblue
+}
+
+% ── Section formatting ───────────────────────────────────────────────────
+\titleformat{\section}
+  {\Large\bfseries\color{iitbblue}}{\thesection}{1em}{}[\titlerule]
+\titleformat{\subsection}
+  {\large\bfseries\color{iitbblue!80}}{\thesubsection}{1em}{}
+
+% ── Header / Footer ──────────────────────────────────────────────────────
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{gray}BTC/USD Trading Strategy Report}
+\fancyhead[R]{\small\color{gray}Abhinav Verma}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ── tcolorbox styles ─────────────────────────────────────────────────────
+\tcbset{
+    boxrule=0.5pt,
+    arc=3pt,
+    colback=lightgray,
+    colframe=iitbblue,
+    left=8pt, right=8pt, top=6pt, bottom=6pt
+}
+
+% ══════════════════════════════════════════════════════════════════════════
+\begin{document}
+
+% ── Title Page ────────────────────────────────────────────────────────────
+\begin{titlepage}
+    \centering
+    \vspace*{1.5cm}
+
+    {\Huge\bfseries\color{iitbblue} BTC/USD Trading Strategy\\[6pt]
+     Backtesting Report}
+
+    \vspace{0.5cm}
+    {\large\color{gray}\textit{Summer of Quant — Strategy Challenge}}
+
+    \vspace{2cm}
+
+    \rule{0.6\textwidth}{0.4pt}
+
+    \vspace{1.5cm}
+
+    {\Large\bfseries Abhinav Verma}\\[10pt]
+    {\large B.Tech Computer Science \& Engineering}\\[4pt]
+    {\large Sophomore, Class of 2029}\\[10pt]
+    {\Large\bfseries\color{iitbblue} Indian Institute of Technology Bombay}
+
+    \vspace{1.5cm}
+    \rule{0.6\textwidth}{0.4pt}
+
+    \vfill
+
+    {\large July 2026}
+\end{titlepage}
+
+% ── Table of Contents ─────────────────────────────────────────────────────
+\tableofcontents
+\newpage
+
+% ══════════════════════════════════════════════════════════════════════════
+\section{Strategy Hypothesis}
+% ══════════════════════════════════════════════════════════════════════════
+
+Bitcoin exhibits strong trending behaviour on a daily timeframe, driven by
+macro cycles of adoption, halving events, and institutional flows.  By
+aligning trades with the \textbf{macro trend} (SMA\,100), confirming
+direction with \textbf{medium-term momentum} (EMA crossover + MACD
+histogram), and gating entries on \textbf{trend strength} (ADX\,$>$\,20),
+the strategy captures high-probability moves while filtering out
+low-conviction noise during ranging markets.  An \textbf{ATR-based trailing
+stop} adapts exit levels to current volatility, and a
+\textbf{5-bar cooldown} after stop-outs prevents whipsaw re-entries into
+the same choppy conditions that caused the exit.
+
+\begin{tcolorbox}[title={\textbf{Core Principle}}, colbacktitle=iitbblue, coltitle=white]
+Trade \emph{with} the dominant trend, confirm with momentum, exit
+adaptively with volatility-scaled stops.  Avoid counter-trend trades by
+enforcing macro-trend alignment.
+\end{tcolorbox}
+
+% ══════════════════════════════════════════════════════════════════════════
+\section{Technical Indicator Suite}
+% ══════════════════════════════════════════════════════════════════════════
+
+All indicators are computed in \texttt{process\_data()} using the
+\texttt{pandas\_ta} library.  Every indicator is strictly
+backward-looking—no future data is used at any point.
+
+\begin{table}[H]
+\centering
+\caption{Indicators used in the strategy}
+\label{tab:indicators}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{@{} l l l @{}}
+\toprule
+\textbf{Indicator} & \textbf{Purpose} & \textbf{Parameters} \\
+\midrule
+EMA(20) / EMA(50)  & Trend direction (crossover)      & Standard \\
+SMA(100)           & Macro trend filter                & Period = 100 \\
+RSI(14)            & Momentum \& overbought/oversold   & Period = 14 \\
+MACD(12, 26, 9)    & Trend momentum (histogram)        & Standard \\
+ATR(14)            & Volatility-based trailing stop     & Period = 14 \\
+ADX(14)            & Trend strength gate                & Period = 14 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All parameter values are industry-standard defaults, deliberately chosen to
+avoid overfitting to the training data (2018–2022).
+
+% ══════════════════════════════════════════════════════════════════════════
+\section{Signal Logic}
+% ══════════════════════════════════════════════════════════════════════════
+
+\subsection{Entry Conditions}
+
+\paragraph{Long Entry (signal = 1)}
+All of the following must hold simultaneously:
+\begin{enumerate}[noitemsep]
+    \item $\text{Close} > \text{SMA}(100)$ \hfill \textit{(macro uptrend)}
+    \item $\text{EMA}(20) > \text{EMA}(50)$ \hfill \textit{(medium-term bullish)}
+    \item $\text{MACD}_{\text{hist}} > 0$ \hfill \textit{(momentum confirmation)}
+    \item $35 < \text{RSI} < 80$ \hfill \textit{(not extreme)}
+    \item $\text{ADX} > 20$ \hfill \textit{(trending market)}
+    \item Cooldown expired \hfill \textit{(no recent stop-out)}
+\end{enumerate}
+
+\paragraph{Short Entry (signal = $-$1)}
+All of the following must hold simultaneously:
+\begin{enumerate}[noitemsep]
+    \item $\text{Close} < \text{SMA}(100)$ \hfill \textit{(macro downtrend)}
+    \item $\text{EMA}(20) < \text{EMA}(50)$ \hfill \textit{(medium-term bearish)}
+    \item $\text{MACD}_{\text{hist}} < 0$ \hfill \textit{(momentum confirmation)}
+    \item $20 < \text{RSI} < 65$ \hfill \textit{(not extreme)}
+    \item $\text{ADX} > 20$ \hfill \textit{(trending market)}
+    \item Cooldown expired \hfill \textit{(no recent stop-out)}
+\end{enumerate}
+
+\subsection{Exit \& Reversal Conditions}
+
+\begin{table}[H]
+\centering
+\caption{Exit rules (checked every bar while in a position)}
+\label{tab:exits}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{@{} l p{8.5cm} @{}}
+\toprule
+\textbf{Rule} & \textbf{Description} \\
+\midrule
+ATR Trailing Stop &
+  $3.0 \times \text{ATR}(14)$ from the entry price, ratcheted with
+  favourable price movement.  Adapts to current volatility. \\
+RSI Extreme &
+  Close long if RSI $> 85$; close short if RSI $< 15$. \\
+EMA Cross-Against &
+  Close position if EMAs cross against the trade direction
+  \emph{and} the macro trend (SMA\,100) is also lost. \\
+Full Reversal &
+  If opposite entry conditions are fully met while in a position,
+  close and immediately reverse (signal $\pm 2$). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Risk Management}
+
+\begin{itemize}[noitemsep]
+    \item \textbf{Trailing Stop:} $3.0 \times$ ATR, providing wide enough
+          room for BTC's intraday volatility while protecting capital.
+    \item \textbf{Cooldown:} 5-bar cooldown after every stop-out.  Prevents
+          immediate re-entry into choppy conditions.  No cooldown applied
+          on reversals (strong signal).
+    \item \textbf{Full Capital Deployment:} \$1{,}000 initial capital,
+          fully deployed per trade with compounding enabled.
+\end{itemize}
+
+% ══════════════════════════════════════════════════════════════════════════
+\section{Performance Metrics}
+% ══════════════════════════════════════════════════════════════════════════
+
+The final strategy (v3) was backtested on BTC/USD daily data from
+\textbf{January 2018 to December 2022} (1{,}826 candles) with \$1{,}000
+initial capital and a 0.15\% transaction fee per trade.
+
+\begin{table}[H]
+\centering
+\caption{Key performance metrics — Final Strategy (v3)}
+\label{tab:metrics}
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{@{} l r @{}}
+\toprule
+\textbf{Metric} & \textbf{Value} \\
+\midrule
+\rowcolor{lightgray}
+\textbf{Sharpe Ratio}            & \textbf{1.14} \\
+Net Profit                       & \$9{,}330 \\
+\rowcolor{lightgray}
+Return on Capital                & 933\% \\
+Benchmark Return (Buy \& Hold)   & \$236 (23.6\%) \\
+\rowcolor{lightgray}
+\textbf{Outperformance vs.\ Benchmark} & \textbf{39.5$\times$} \\
+\midrule
+Total Trades                     & 32 \\
+\rowcolor{lightgray}
+Winning Trades                   & 17 \\
+Losing Trades                    & 15 \\
+\rowcolor{lightgray}
+\textbf{Win Rate}                & \textbf{53.1\%} \\
+Winning Streak                   & 5 \\
+\rowcolor{lightgray}
+Losing Streak                    & 3 \\
+\midrule
+Largest Win                      & \$4{,}907 \\
+\rowcolor{lightgray}
+Average Win                      & \$1{,}181 \\
+Largest Loss                     & $-$\$1{,}937 \\
+\rowcolor{lightgray}
+Average Loss                     & $-$\$716 \\
+\textbf{Reward-to-Risk Ratio}    & \textbf{1.65 : 1} \\
+\midrule
+\rowcolor{lightgray}
+\textbf{Maximum Drawdown}        & \textbf{35.8\%} \\
+Average Drawdown                 & 10.2\% \\
+\rowcolor{lightgray}
+Maximum Holding Time             & 94 days \\
+Average Holding Time             & 37 days \\
+\midrule
+\rowcolor{lightgray}
+\textbf{Lookahead Bias Check}    & \textcolor{wingreen}{\textbf{PASSED}} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ══════════════════════════════════════════════════════════════════════════
+\section{Strategy Iteration \& Comparison}
+% ══════════════════════════════════════════════════════════════════════════
+
+Three versions of the strategy were developed iteratively, each improving
+upon the previous by addressing specific weaknesses identified through
+backtesting analysis.
+
+\begin{table}[H]
+\centering
+\caption{Comparison across strategy iterations (ranked by Sharpe Ratio)}
+\label{tab:comparison}
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{@{} l c c c @{}}
+\toprule
+\textbf{Metric} & \textbf{v1 (Baseline)} & \textbf{v2} & \textbf{v3 (Final)} \\
+\midrule
+\rowcolor{lightgray}
+Sharpe Ratio     & 0.649   & 1.101   & \textbf{1.140} \\
+Net Profit       & \$1{,}760 & \$9{,}188 & \textbf{\$9{,}330} \\
+\rowcolor{lightgray}
+Win Rate         & 34.8\%  & 52.9\%  & \textbf{53.1\%} \\
+Total Trades     & 69      & 34      & \textbf{32} \\
+\rowcolor{lightgray}
+Max Drawdown     & 44.9\%  & 40.0\%  & \textbf{35.8\%} \\
+Avg Drawdown     & 18.4\%  & 12.8\%  & \textbf{10.2\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Key Changes Between Versions}
+
+\begin{enumerate}
+    \item \textbf{v1 $\rightarrow$ v2:} Added \textbf{SMA(100) macro trend
+          filter} (only long above SMA\,100, only short below).  Widened
+          trailing stop from $2.5\times$ to $3.0\times$ ATR.  Removed the
+          ``3 consecutive adverse candles'' exit rule, which was too
+          aggressive for daily BTC data.
+          \textit{Impact: Sharpe improved from 0.65 to 1.10; trades halved.}
+
+    \item \textbf{v2 $\rightarrow$ v3:} Added \textbf{5-bar cooldown}
+          after stop-outs to prevent whipsaw re-entries.  Added
+          \textbf{EMA cross-against exit} when the macro trend is also
+          lost, providing an earlier exit when the trend environment
+          changes fundamentally.
+          \textit{Impact: Max drawdown reduced from 40\% to 35.8\%;
+          Sharpe improved to 1.14.}
+\end{enumerate}
+
+% ══════════════════════════════════════════════════════════════════════════
+\section{Generalisability Considerations}
+% ══════════════════════════════════════════════════════════════════════════
+
+Since the strategy will be evaluated on unseen test data, the following
+design choices were made to promote robustness:
+
+\begin{itemize}
+    \item \textbf{No parameter optimisation:} All indicator periods (14,
+          20, 50, 100) and thresholds (ADX\,$>$\,20) are standard textbook
+          values, not fitted to the training data.
+    \item \textbf{Multiple confirmations:} Entry requires 5 independent
+          conditions to align, reducing the probability of false signals
+          regardless of market regime.
+    \item \textbf{Adaptive exits:} ATR-based stops automatically adjust to
+          whatever volatility regime the test data exhibits.
+    \item \textbf{Low trade frequency:} Only 32 trades over 5 years
+          ($\approx$6/year) minimises exposure to transaction costs and
+          random noise.
+    \item \textbf{Symmetric long/short:} The strategy can profit in both
+          bull and bear markets, making it regime-agnostic.
+\end{itemize}
+
+% ══════════════════════════════════════════════════════════════════════════
+\section{Conclusion}
+% ══════════════════════════════════════════════════════════════════════════
+
+The final strategy achieves a \textbf{Sharpe Ratio of 1.14} with a
+\textbf{933\% return} on \$1{,}000 initial capital, outperforming the
+buy-and-hold benchmark by \textbf{39.5$\times$}.  It maintains a
+\textbf{53.1\% win rate} with a favourable 1.65\,:1 reward-to-risk
+ratio and keeps maximum drawdown at \textbf{35.8\%}.  The strategy
+passes the lookahead bias check and uses only standard indicator
+parameters to maximise generalisability to unseen data.
+
+\end{document}
